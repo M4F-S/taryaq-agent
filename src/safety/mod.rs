@@ -362,3 +362,54 @@ pub fn patient_companion_consult(
         None
     }
 }
+
+/// Deterministic SHA-256 of the generated pure ISO C99 / WASM formulary tables.
+pub fn c99_formulary_rules_sha256() -> String {
+    unsafe {
+        let ptr = ffi::taryaq_c99_rules_sha256();
+        if ptr.is_null() {
+            String::new()
+        } else {
+            std::ffi::CStr::from_ptr(ptr).to_string_lossy().into_owned()
+        }
+    }
+}
+
+/// Counts from the compiled pure ISO C99 / WASM formulary tables: (drugs, classes, interactions, renal_rules).
+pub fn c99_formulary_counts() -> (usize, usize, usize, usize) {
+    unsafe {
+        (
+            ffi::taryaq_c99_drug_count(),
+            ffi::taryaq_c99_class_count(),
+            ffi::taryaq_c99_interaction_count(),
+            ffi::taryaq_c99_renal_rule_count(),
+        )
+    }
+}
+
+/// Evaluate a drug pair against the freestanding pure ISO C99 / WASM safety evaluator (zero syscalls).
+pub fn wasm_evaluate_pair(
+    primary_drug: &str,
+    concurrent_drug: Option<&str>,
+    egfr: f64,
+) -> TaryaqVerdict {
+    let c_primary = match CString::new(primary_drug) {
+        Ok(s) => s,
+        Err(_) => return TaryaqVerdict::ClinicalContraindicationBlock,
+    };
+    let c_concurrent = concurrent_drug.and_then(|d| CString::new(d).ok());
+    let code = unsafe {
+        ffi::taryaq_wasm_evaluate_pair(
+            c_primary.as_ptr(),
+            c_concurrent.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
+            egfr,
+        )
+    };
+    match code {
+        0 => TaryaqVerdict::ClinicalSafe,
+        1 => TaryaqVerdict::ClinicalClaimCycleWarn,
+        2 => TaryaqVerdict::ClinicalControlledDrugGate,
+        3 => TaryaqVerdict::ClinicalContraindicationBlock,
+        _ => TaryaqVerdict::ClinicalUnverifiedReview,
+    }
+}

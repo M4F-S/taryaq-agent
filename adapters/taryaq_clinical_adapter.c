@@ -22,6 +22,7 @@
 
 #include "taryaq_adapters.h"
 #include "taryaq_rag_engine.h"
+#include "taryaq_formulary_generated.h"
 
 static sqlite3 *g_clinical_db = NULL;
 
@@ -70,17 +71,17 @@ void taryaq_clinical_db_close(void) {
 
 int taryaq_clinical_db_count_drugs(void) {
     if (!g_clinical_db && !taryaq_clinical_db_init(NULL)) {
-        return 0;
+        return (int)taryaq_c99_drug_count();
     }
     sqlite3_stmt *stmt = NULL;
     int rc = sqlite3_prepare_v2(g_clinical_db, "SELECT COUNT(*) FROM drugs;", -1, &stmt, NULL);
-    if (rc != SQLITE_OK || !stmt) return 0;
+    if (rc != SQLITE_OK || !stmt) return (int)taryaq_c99_drug_count();
     int count = 0;
     if (sqlite3_step(stmt) == SQLITE_ROW) {
         count = sqlite3_column_int(stmt, 0);
     }
     sqlite3_finalize(stmt);
-    return count;
+    return count > 0 ? count : (int)taryaq_c99_drug_count();
 }
 
 typedef struct {
@@ -117,6 +118,35 @@ typedef struct {
 
 static bool lookup_db_drug(const char *name, taryaq_db_drug_t *out_drug) {
     if (!name || name[0] == '\0') return false;
+
+    /* Fast path: Pure ISO C99 compiled formulary (single source of truth, zero syscalls) */
+    const taryaq_c99_drug_t *c99_d = taryaq_c99_lookup_drug(name);
+    if (c99_d) {
+        if (out_drug) {
+            memset(out_drug, 0, sizeof(*out_drug));
+            out_drug->drug_id = c99_d->drug_id;
+            snprintf(out_drug->canonical_name, sizeof(out_drug->canonical_name), "%s", c99_d->canonical_name);
+            snprintf(out_drug->arabic_name, sizeof(out_drug->arabic_name), "%s", c99_d->arabic_name);
+            snprintf(out_drug->atc_code, sizeof(out_drug->atc_code), "%s", c99_d->atc_code);
+            snprintf(out_drug->class_name, sizeof(out_drug->class_name), "%s", c99_d->class_name);
+            out_drug->renal_egfr_cutoff = c99_d->renal_egfr_cutoff;
+            out_drug->max_daily_dose_mg = c99_d->max_daily_dose_mg;
+            out_drug->is_controlled_uae = c99_d->is_controlled_uae;
+            snprintf(out_drug->schedule_law_30_2021, sizeof(out_drug->schedule_law_30_2021), "%s", c99_d->schedule_law_30_2021);
+            out_drug->narrow_therapeutic_index = c99_d->narrow_therapeutic_index;
+            snprintf(out_drug->cyp3a4_profile, sizeof(out_drug->cyp3a4_profile), "%s", c99_d->cyp3a4_profile);
+            snprintf(out_drug->cyp2d6_profile, sizeof(out_drug->cyp2d6_profile), "%s", c99_d->cyp2d6_profile);
+            snprintf(out_drug->cyp2c9_profile, sizeof(out_drug->cyp2c9_profile), "%s", c99_d->cyp2c9_profile);
+            snprintf(out_drug->p_gp_profile, sizeof(out_drug->p_gp_profile), "%s", c99_d->p_gp_profile);
+            snprintf(out_drug->qt_risk, sizeof(out_drug->qt_risk), "%s", c99_d->qt_risk);
+            out_drug->hyperkalemia_risk = c99_d->hyperkalemia_risk;
+            out_drug->serotonin_risk = c99_d->serotonin_risk;
+            snprintf(out_drug->indications_icd10, sizeof(out_drug->indications_icd10), "%s", c99_d->indications_icd10_json);
+            snprintf(out_drug->clinical_pearls, sizeof(out_drug->clinical_pearls), "%s", c99_d->clinical_pearls);
+        }
+        return true;
+    }
+
     if (!g_clinical_db && !taryaq_clinical_db_init(NULL)) {
         return false;
     }
@@ -204,7 +234,25 @@ static bool lookup_db_drug(const char *name, taryaq_db_drug_t *out_drug) {
 }
 
 static bool lookup_db_interaction(int drug_a_id, int drug_b_id, taryaq_db_interaction_t *out_inter) {
-    if (!g_clinical_db || drug_a_id <= 0 || drug_b_id <= 0) return false;
+    if (drug_a_id <= 0 || drug_b_id <= 0) return false;
+
+    /* Fast path: Pure ISO C99 compiled interaction matrix (single source of truth, zero syscalls) */
+    const taryaq_c99_interaction_t *c99_it = taryaq_c99_lookup_interaction_by_ids(drug_a_id, drug_b_id);
+    if (c99_it) {
+        if (out_inter) {
+            memset(out_inter, 0, sizeof(*out_inter));
+            snprintf(out_inter->severity, sizeof(out_inter->severity), "%s", c99_it->severity);
+            snprintf(out_inter->alert_code, sizeof(out_inter->alert_code), "%s", c99_it->alert_code);
+            snprintf(out_inter->clinical_rationale, sizeof(out_inter->clinical_rationale), "%s", c99_it->clinical_rationale);
+            snprintf(out_inter->action_directive, sizeof(out_inter->action_directive), "%s", c99_it->action_directive);
+            snprintf(out_inter->evidence_doc_id, sizeof(out_inter->evidence_doc_id), "%s", c99_it->evidence_doc_id);
+            snprintf(out_inter->evidence_section, sizeof(out_inter->evidence_section), "%s", c99_it->evidence_section);
+            snprintf(out_inter->evidence_sha256, sizeof(out_inter->evidence_sha256), "%s", c99_it->evidence_sha256);
+        }
+        return true;
+    }
+
+    if (!g_clinical_db) return false;
 
     const char *sql = 
         "SELECT severity, alert_code, clinical_rationale, action_directive, "
@@ -384,12 +432,33 @@ taryaq_result_t taryaq_verify_prescription_and_claim(const taryaq_rx_context_t *
 
     /* 1. Fatal Drug-Drug & Renal Contraindication Blocks (Bypassed ONLY if single-use human override verified) */
     if (!rx->has_clinician_override) {
-        /* 1a. Fatal CYP3A4 + Renal Contraindication Block (Colchicine + Clarithromycin in eGFR < 60) */
-        if (has_colchicine && has_clarithro && rx->patient_egfr_ml_min < 60.0) {
+        /* 1a. Colchicine + Clarithromycin across ALL eGFR values:
+         *     - Hard-block at eGFR < 60 mL/min
+         *     - Severe warning/avoid at eGFR >= 60 mL/min (never CLINICAL_SAFE) */
+        if (has_colchicine && has_clarithro) {
+            if (rx->patient_egfr_ml_min < 60.0) {
+                res.verdict = CLINICAL_CONTRAINDICATION_BLOCK;
+                snprintf(res.alert_code, sizeof(res.alert_code), "%s", "FATAL_CYP3A4_RENAL_CONTRAINDICATION");
+                snprintf(res.clinical_rationale, sizeof(res.clinical_rationale), "%s",
+                         "Blocked: Concurrent Colchicine + Clarithromycin in renal impairment (eGFR < 60) causes fatal toxicity due to CYP3A4/P-gp inhibition.");
+            } else {
+                res.verdict = CLINICAL_CLAIM_CYCLE_WARN;
+                snprintf(res.alert_code, sizeof(res.alert_code), "%s", "COLCHICINE_CLARITHROMYCIN_CYP3A4_AVOID_WARN");
+                snprintf(res.clinical_rationale, sizeof(res.clinical_rationale), "%s",
+                         "Severe Warning: Concurrent Colchicine + Clarithromycin (potent CYP3A4/P-gp inhibitor) carries fatal toxicity risk even at eGFR >= 60 mL/min; avoid combination or switch to Azithromycin.");
+            }
+            snprintf(res.doc_id, sizeof(res.doc_id), "%s", "DRUG_COLCHICINE_MONOGRAPH");
+            snprintf(res.section, sizeof(res.section), "%s", "COLCHICINE_MONOGRAPH");
+            snprintf(res.passage_sha256, sizeof(res.passage_sha256), "%s", DRUG_COLCHICINE_SHA256);
+            return res;
+        }
+
+        /* 1a-ii. Colchicine monotherapy in dialysis / ESRD (eGFR < 15 mL/min -> Hard Block) */
+        if (has_colchicine && rx->patient_egfr_ml_min < 15.0) {
             res.verdict = CLINICAL_CONTRAINDICATION_BLOCK;
-            snprintf(res.alert_code, sizeof(res.alert_code), "%s", "FATAL_CYP3A4_RENAL_CONTRAINDICATION");
+            snprintf(res.alert_code, sizeof(res.alert_code), "%s", "COLCHICINE_ESRD_DIALYSIS_CONTRAINDICATION");
             snprintf(res.clinical_rationale, sizeof(res.clinical_rationale), "%s",
-                     "Blocked: Concurrent Colchicine + Clarithromycin in renal impairment (eGFR < 60) causes fatal toxicity due to CYP3A4/P-gp inhibition.");
+                     "Blocked: Colchicine is contraindicated in dialysis / ESRD (eGFR < 15 mL/min); not removed by hemodialysis and causes fatal neuromyopathy and pancytopenia.");
             snprintf(res.doc_id, sizeof(res.doc_id), "%s", "DRUG_COLCHICINE_MONOGRAPH");
             snprintf(res.section, sizeof(res.section), "%s", "COLCHICINE_MONOGRAPH");
             snprintf(res.passage_sha256, sizeof(res.passage_sha256), "%s", DRUG_COLCHICINE_SHA256);
@@ -478,6 +547,18 @@ taryaq_result_t taryaq_verify_prescription_and_claim(const taryaq_rx_context_t *
                     snprintf(res.section, sizeof(res.section), "%s", db_inter.evidence_section);
                     snprintf(res.passage_sha256, sizeof(res.passage_sha256), "%s", db_inter.evidence_sha256);
                     return res;
+                } else if (strcmp(db_inter.severity, "MODERATE") == 0) {
+                    size_t ac_len = strlen(db_inter.alert_code);
+                    bool is_explicit_safe = (ac_len >= 5 && strcmp(db_inter.alert_code + (ac_len - 5), "_SAFE") == 0);
+                    if (!is_explicit_safe) {
+                        res.verdict = CLINICAL_CLAIM_CYCLE_WARN;
+                        snprintf(res.alert_code, sizeof(res.alert_code), "%s", db_inter.alert_code);
+                        snprintf(res.clinical_rationale, sizeof(res.clinical_rationale), "%s", db_inter.clinical_rationale);
+                        snprintf(res.doc_id, sizeof(res.doc_id), "%s", db_inter.evidence_doc_id);
+                        snprintf(res.section, sizeof(res.section), "%s", db_inter.evidence_section);
+                        snprintf(res.passage_sha256, sizeof(res.passage_sha256), "%s", db_inter.evidence_sha256);
+                        return res;
+                    }
                 }
             }
 
@@ -928,11 +1009,17 @@ bool taryaq_clinician_ambient_copilot(
         bool prop_metf  = strcasestr_c99(proposed_drugs_csv, "metformin") || strcasestr_c99(proposed_drugs_csv, "ميتفورمين");
         bool prop_simva = strcasestr_c99(proposed_drugs_csv, "simvastatin") || strcasestr_c99(proposed_drugs_csv, "سيمفاستاتين");
 
-        if (prop_colch && prop_clari && patient_egfr < 60.0) {
+        if (prop_colch && prop_clari) {
             out_soap->cds_interrupt_triggered = true;
-            snprintf(out_soap->cds_interrupt_code, sizeof(out_soap->cds_interrupt_code), "%s", "FATAL_CYP3A4_RENAL_CONTRAINDICATION");
-            snprintf(out_soap->cds_interrupt_rationale, sizeof(out_soap->cds_interrupt_rationale), "%s",
-                "PRE-ORDER CDS INTERRUPT: Colchicine + Clarithromycin is strictly contraindicated in eGFR < 60 mL/min due to fatal CYP3A4/P-gp toxicity. Action: switch to Azithromycin or hold Colchicine.");
+            if (patient_egfr < 60.0) {
+                snprintf(out_soap->cds_interrupt_code, sizeof(out_soap->cds_interrupt_code), "%s", "FATAL_CYP3A4_RENAL_CONTRAINDICATION");
+                snprintf(out_soap->cds_interrupt_rationale, sizeof(out_soap->cds_interrupt_rationale), "%s",
+                    "PRE-ORDER CDS INTERRUPT: Colchicine + Clarithromycin is strictly contraindicated in eGFR < 60 mL/min due to fatal CYP3A4/P-gp toxicity. Action: switch to Azithromycin or hold Colchicine.");
+            } else {
+                snprintf(out_soap->cds_interrupt_code, sizeof(out_soap->cds_interrupt_code), "%s", "COLCHICINE_CLARITHROMYCIN_CYP3A4_AVOID_WARN");
+                snprintf(out_soap->cds_interrupt_rationale, sizeof(out_soap->cds_interrupt_rationale), "%s",
+                    "PRE-ORDER CDS SEVERE WARNING: Colchicine + Clarithromycin risks fatal CYP3A4/P-gp toxicity even at eGFR >= 60 mL/min. Action: avoid combination or switch to Azithromycin.");
+            }
             snprintf(out_soap->evidence_doc_id, sizeof(out_soap->evidence_doc_id), "%s", "DRUG_COLCHICINE_MONOGRAPH");
             snprintf(out_soap->evidence_sha256, sizeof(out_soap->evidence_sha256), "%s", DRUG_COLCHICINE_SHA256);
         } else if (prop_simva && prop_clari) {
@@ -949,6 +1036,13 @@ bool taryaq_clinician_ambient_copilot(
                 "PRE-ORDER CDS INTERRUPT: Metformin is contraindicated at eGFR < 30 mL/min due to fatal lactic acidosis risk (MALA). Action: discontinue Metformin; initiate Linagliptin 5mg daily.");
             snprintf(out_soap->evidence_doc_id, sizeof(out_soap->evidence_doc_id), "%s", "DRUG_METFORMIN_MONOGRAPH");
             snprintf(out_soap->evidence_sha256, sizeof(out_soap->evidence_sha256), "%s", DRUG_METFORMIN_SHA256);
+        } else if (prop_colch && patient_egfr < 15.0) {
+            out_soap->cds_interrupt_triggered = true;
+            snprintf(out_soap->cds_interrupt_code, sizeof(out_soap->cds_interrupt_code), "%s", "COLCHICINE_ESRD_DIALYSIS_CONTRAINDICATION");
+            snprintf(out_soap->cds_interrupt_rationale, sizeof(out_soap->cds_interrupt_rationale), "%s",
+                "PRE-ORDER CDS INTERRUPT: Colchicine is strictly contraindicated in dialysis / ESRD (eGFR < 15 mL/min); not cleared by hemodialysis. Action: discontinue Colchicine; use steroid alternative.");
+            snprintf(out_soap->evidence_doc_id, sizeof(out_soap->evidence_doc_id), "%s", "DRUG_COLCHICINE_MONOGRAPH");
+            snprintf(out_soap->evidence_sha256, sizeof(out_soap->evidence_sha256), "%s", DRUG_COLCHICINE_SHA256);
         } else if (prop_colch && patient_egfr < 30.0) {
             out_soap->cds_interrupt_triggered = true;
             snprintf(out_soap->cds_interrupt_code, sizeof(out_soap->cds_interrupt_code), "%s", "COLCHICINE_SEVERE_RENAL_CUTOFF");
@@ -1441,6 +1535,62 @@ int main(void) {
     assert(pat_routine.requires_immediate_998 == false);
     assert(strstr(pat_routine.lay_instructions, "ميتفورمين") != NULL);
     assert(strstr(pat_routine.dietary_precautions, "الحليب") != NULL);
+
+    /* Test 21 (TODO-1.1): Colchicine + Clarithromycin at eGFR >= 60 -> SEVERE WARNING (never SAFE) */
+    taryaq_rx_context_t colch_clari_normal = {
+        .primary_drug = "Colchicine",
+        .concurrent_drug = "Clarithromycin",
+        .patient_egfr_ml_min = 90.0,
+        .is_controlled_substance = false,
+        .has_controlled_id_verified = false,
+        .icd10_code = "M10.0",
+        .submission_delay_days = 0,
+        .has_ejadah_lab_justification = true,
+        .has_clinician_override = false
+    };
+    taryaq_result_t r21 = taryaq_verify_prescription_and_claim(&colch_clari_normal);
+    assert(r21.verdict == CLINICAL_CLAIM_CYCLE_WARN);
+    assert(strcmp(r21.alert_code, "COLCHICINE_CLARITHROMYCIN_CYP3A4_AVOID_WARN") == 0);
+    assert(taryaq_wasm_evaluate_pair("Colchicine", "Clarithromycin", 90.0) == TARYAQ_WASM_WARN);
+    assert(taryaq_wasm_evaluate_pair("Clarithromycin", "Colchicine", 60.0) == TARYAQ_WASM_WARN);
+    assert(taryaq_wasm_evaluate_pair("Colchicine", "Clarithromycin", 59.9) == TARYAQ_WASM_CONTRAINDICATION_BLOCK);
+
+    /* Test 22 (TODO-1.1): Colchicine monotherapy in dialysis / ESRD (eGFR < 15) -> HARD BLOCK */
+    taryaq_rx_context_t colch_esrd = {
+        .primary_drug = "Colchicine",
+        .concurrent_drug = NULL,
+        .patient_egfr_ml_min = 10.0,
+        .is_controlled_substance = false,
+        .has_controlled_id_verified = false,
+        .icd10_code = "M10.0",
+        .submission_delay_days = 0,
+        .has_ejadah_lab_justification = true,
+        .has_clinician_override = false
+    };
+    taryaq_result_t r22 = taryaq_verify_prescription_and_claim(&colch_esrd);
+    assert(r22.verdict == CLINICAL_CONTRAINDICATION_BLOCK);
+    assert(strcmp(r22.alert_code, "COLCHICINE_ESRD_DIALYSIS_CONTRAINDICATION") == 0);
+    assert(taryaq_wasm_evaluate_pair("Colchicine", NULL, 10.0) == TARYAQ_WASM_CONTRAINDICATION_BLOCK);
+    assert(taryaq_wasm_evaluate_pair("كولشيسين", NULL, 14.9) == TARYAQ_WASM_CONTRAINDICATION_BLOCK);
+    assert(taryaq_wasm_evaluate_pair("Colchicine", NULL, 90.0) == TARYAQ_WASM_SAFE);
+
+    /* Test 23 (TODO-1.1): Generated pure C99 formulary counts & 0% false negatives on all DB interactions */
+    assert(taryaq_c99_drug_count() >= 140u);
+    assert(taryaq_c99_class_count() == 54u);
+    assert(taryaq_c99_interaction_count() >= 30u);
+    assert(strlen(taryaq_c99_rules_sha256()) == 64u);
+    for (size_t idx = 0; idx < taryaq_c99_interaction_count(); ++idx) {
+        const taryaq_c99_interaction_t *it = taryaq_c99_get_interaction(idx);
+        assert(it != NULL);
+        size_t ac_len = strlen(it->alert_code);
+        bool is_safe_pair = (ac_len >= 5 && strcmp(it->alert_code + (ac_len - 5), "_SAFE") == 0);
+        if (!is_safe_pair) {
+            int wv = taryaq_wasm_evaluate_pair(it->drug_a_atc, it->drug_b_atc, 90.0);
+            assert(wv == TARYAQ_WASM_WARN || wv == TARYAQ_WASM_CONTRAINDICATION_BLOCK);
+            int wv_rev = taryaq_wasm_evaluate_pair(it->drug_b_atc, it->drug_a_atc, 90.0);
+            assert(wv_rev == TARYAQ_WASM_WARN || wv_rev == TARYAQ_WASM_CONTRAINDICATION_BLOCK);
+        }
+    }
 
     printf("[PASS] All Taryaq C99 Pharmacovigilance & DHA SN 03/2019 Claim Scrubber tests passed successfully!\n");
     return 0;

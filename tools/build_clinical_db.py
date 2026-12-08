@@ -266,8 +266,8 @@ DRUG_INTERACTIONS_DATA = [
     (
         "Colchicine", "Clarithromycin", "CONTRAINDICATED",
         "FATAL_CYP3A4_RENAL_CONTRAINDICATION",
-        "Concurrent Colchicine + Clarithromycin in renal impairment (eGFR < 60) causes fatal colchicine accumulation via dual CYP3A4/P-gp inhibition, leading to multi-organ failure and bone marrow aplasia.",
-        "Select alternative antibiotic (Azithromycin) or hold Colchicine during macrolide therapy.",
+        "Concurrent Colchicine + Clarithromycin causes fatal colchicine accumulation via dual CYP3A4/P-gp inhibition: hard-blocked at eGFR < 60 mL/min and severe avoid/warning at eGFR >= 60 mL/min (never safe).",
+        "Select alternative antibiotic (Azithromycin) or hold Colchicine during macrolide therapy; never co-prescribe without strict risk mitigation.",
         "DRUG_COLCHICINE_MONOGRAPH", "COLCHICINE_MONOGRAPH"
     ),
     (
@@ -385,7 +385,8 @@ RENAL_DOSING_DATA = [
     ("Metformin", 45.0, 59.99, "Max 1000 mg twice daily (2000 mg/day)", 12, 0, "Moderate renal reduction: maximum permissible daily dose capped at 2000 mg."),
     ("Metformin", 60.0, 250.0, "Standard dose up to 1000 mg BID with meals", 12, 0, "Standard posology in normal renal clearance."),
 
-    ("Colchicine", 0.0, 29.99, "Contraindicated for acute flares; max 0.5 mg every 2-3 days for prophylaxis", 72, 1, "Contraindicated for acute treatment; extreme accumulation and neuromyopathy hazard."),
+    ("Colchicine", 0.0, 14.99, "Contraindicated (0 mg — dialysis/ESRD)", 0, 1, "Absolute contraindication in dialysis / ESRD (eGFR < 15 mL/min): colchicine is not removed by hemodialysis and causes fatal neuromyopathy and pancytopenia (FDA Colcrys Sec 8.6; PMID: 20516676)."),
+    ("Colchicine", 15.0, 29.99, "Contraindicated for acute flares; max 0.5 mg every 2-3 days for prophylaxis", 72, 1, "Contraindicated for acute treatment in severe CKD (eGFR 15-29); extreme accumulation and neuromyopathy hazard."),
     ("Colchicine", 30.0, 59.99, "0.5 mg once daily", 24, 0, "Dose reduction warranted in mild-to-moderate CKD."),
 
     ("Sitagliptin", 0.0, 29.99, "25 mg once daily", 24, 0, "Dose reduction to 25% of standard dose due to primary renal elimination."),

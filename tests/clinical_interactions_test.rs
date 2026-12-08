@@ -648,3 +648,115 @@ fn test_hitl_clinical_quarantine_lifecycle() {
     assert_eq!(rec.evidence_pmid.as_deref(), Some("99999999"));
     assert!(rec.extracted_finding.contains("DrugX"));
 }
+
+#[test]
+fn test_zero_false_negatives_all_30_plus_interactions_c99_wasm_and_sqlite_parity() {
+    use taryaq::safety::{
+        c99_formulary_counts, verify_prescription_and_claim, wasm_evaluate_pair, RxContext,
+        TaryaqVerdict,
+    };
+
+    let db = get_db();
+    let all_interactions = db.list_all_interactions().expect("List all interactions");
+    assert!(
+        all_interactions.len() >= 30,
+        "Expected >= 30 interactions in SQLite, got {}",
+        all_interactions.len()
+    );
+
+    let (c99_drugs, c99_classes, c99_interactions, _c99_renal) = c99_formulary_counts();
+    assert_eq!(
+        c99_drugs,
+        db.count_formulary_drugs().expect("Count formulary drugs") as usize
+    );
+    assert_eq!(c99_classes, 54);
+    assert_eq!(c99_interactions, all_interactions.len());
+
+    let mut tested_clinical_ddis = 0usize;
+    let mut false_negatives = 0usize;
+
+    for inter in &all_interactions {
+        // Skip explicit safe-compatibility entries (METFORMIN_SIMVASTATIN_COADMINISTRATION_SAFE, etc.)
+        if inter.alert_code.ends_with("_SAFE") {
+            continue;
+        }
+        tested_clinical_ddis += 1;
+
+        // 1. Verify SQLite lookup in both orders
+        assert!(
+            db.get_interaction(&inter.drug_a_atc, &inter.drug_b_atc)
+                .expect("SQLite forward lookup")
+                .is_some(),
+            "SQLite missing forward pair {} + {}",
+            inter.drug_a_atc,
+            inter.drug_b_atc
+        );
+        assert!(
+            db.get_interaction(&inter.drug_b_atc, &inter.drug_a_atc)
+                .expect("SQLite reverse lookup")
+                .is_some(),
+            "SQLite missing reverse pair {} + {}",
+            inter.drug_b_atc,
+            inter.drug_a_atc
+        );
+
+        // 2. Verify freestanding pure C99/WASM evaluator (forward & reverse, normal eGFR = 90)
+        let w_fwd = wasm_evaluate_pair(&inter.drug_a_atc, Some(&inter.drug_b_atc), 90.0);
+        let w_rev = wasm_evaluate_pair(&inter.drug_b_atc, Some(&inter.drug_a_atc), 90.0);
+        let is_flagged_wasm = matches!(
+            w_fwd,
+            TaryaqVerdict::ClinicalClaimCycleWarn | TaryaqVerdict::ClinicalContraindicationBlock
+        ) && matches!(
+            w_rev,
+            TaryaqVerdict::ClinicalClaimCycleWarn | TaryaqVerdict::ClinicalContraindicationBlock
+        );
+
+        // 3. Verify full C99 adapter via FFI (forward & reverse, normal eGFR = 90)
+        let rx_fwd = RxContext {
+            primary_drug: inter.drug_a_atc.clone(),
+            concurrent_drug: Some(inter.drug_b_atc.clone()),
+            patient_egfr_ml_min: 90.0,
+            ..Default::default()
+        };
+        let rx_rev = RxContext {
+            primary_drug: inter.drug_b_atc.clone(),
+            concurrent_drug: Some(inter.drug_a_atc.clone()),
+            patient_egfr_ml_min: 90.0,
+            ..Default::default()
+        };
+        let c_fwd = verify_prescription_and_claim(&rx_fwd);
+        let c_rev = verify_prescription_and_claim(&rx_rev);
+        let is_flagged_c99 = matches!(
+            c_fwd.verdict,
+            TaryaqVerdict::ClinicalClaimCycleWarn | TaryaqVerdict::ClinicalContraindicationBlock
+        ) && matches!(
+            c_rev.verdict,
+            TaryaqVerdict::ClinicalClaimCycleWarn | TaryaqVerdict::ClinicalContraindicationBlock
+        );
+
+        if !is_flagged_wasm || !is_flagged_c99 {
+            false_negatives += 1;
+            eprintln!(
+                "FALSE NEGATIVE: {} + {} ({}): wasm=({:?}, {:?}), c99=({:?}, {:?})",
+                inter.drug_a_atc,
+                inter.drug_b_atc,
+                inter.alert_code,
+                w_fwd,
+                w_rev,
+                c_fwd.verdict,
+                c_rev.verdict
+            );
+        }
+    }
+
+    assert!(
+        tested_clinical_ddis >= 30,
+        "Must verify >= 30 clinical interactions, verified {}",
+        tested_clinical_ddis
+    );
+    assert_eq!(
+        false_negatives, 0,
+        "Expected 0% false negatives across all {} clinical interactions",
+        tested_clinical_ddis
+    );
+}

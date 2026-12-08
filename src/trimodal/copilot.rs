@@ -504,6 +504,22 @@ impl ClinicianAmbientCopilot {
                 });
             }
 
+            if lower.contains("colchicine") && egfr < 15.0 {
+                return Some(CdsInterrupt {
+                    triggered: true,
+                    alert_code: "COLCHICINE_ESRD_DIALYSIS_CONTRAINDICATION".to_string(),
+                    severity: "CONTRAINDICATED".to_string(),
+                    clinical_rationale: format!(
+                        "Pre-Order CDS Block: Colchicine is strictly contraindicated in dialysis / ESRD (eGFR {:.1} < 15 mL/min); not cleared by hemodialysis and causes fatal neuromyopathy and pancytopenia.",
+                        egfr
+                    ),
+                    statutory_doc_id: "DRUG_COLCHICINE_MONOGRAPH".to_string(),
+                    statutory_section: "§5.1".to_string(),
+                    evidence_sha256: sha256_hex("COLCHICINE_ESRD_DIALYSIS_CONTRAINDICATION"),
+                    offending_pair: Some((drug.clone(), format!("eGFR {:.1} mL/min (ESRD/Dialysis)", egfr))),
+                });
+            }
+
             if lower.contains("colchicine") && egfr < 30.0 {
                 return Some(CdsInterrupt {
                     triggered: true,

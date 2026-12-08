@@ -372,6 +372,23 @@ impl PharmacistVerificationConsole {
                 ));
             }
 
+            if lower.contains("colchicine") && egfr < 15.0 {
+                let inter = ProfileScreeningResult {
+                    is_safe: false,
+                    verdict: InteractionCheckVerdict::ContraindicatedBlock,
+                    primary_alert_code: "COLCHICINE_ESRD_DIALYSIS_CONTRAINDICATION".to_string(),
+                    primary_rationale: format!(
+                        "Contraindication: Colchicine is strictly contraindicated in dialysis / ESRD (eGFR {:.1} < 15 mL/min); not removed by hemodialysis and causes fatal neuromyopathy and pancytopenia.",
+                        egfr
+                    ),
+                    interactions_detected: Vec::new(),
+                    unverified_drugs: Vec::new(),
+                    unverified_combinations: Vec::new(),
+                    resolved_drugs: Vec::new(),
+                };
+                return Ok((inter, Some("eGFR < 15 mL/min: Absolute Colchicine Dialysis/ESRD Contraindication".to_string())));
+            }
+
             if lower.contains("colchicine") && egfr < 30.0 {
                 let inter = ProfileScreeningResult {
                     is_safe: false,

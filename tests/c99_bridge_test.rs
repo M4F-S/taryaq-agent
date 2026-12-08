@@ -372,3 +372,154 @@ fn test_direct_c99_extern_c_ffi_bindings() {
     assert!(triage_res.is_red_flag);
     assert_eq!(triage_res.level, TaryaqTriageLevel::TriageEmergency);
 }
+
+#[test]
+fn test_21_colchicine_clarithromycin_all_egfr_never_safe() {
+    // Hard-block for eGFR < 60 (dialysis, Stage 4, Stage 3b, Stage 3a boundary)
+    for egfr in [8.0, 22.0, 45.0, 59.9] {
+        let rx = RxContext {
+            primary_drug: "Colchicine".to_string(),
+            concurrent_drug: Some("Clarithromycin".to_string()),
+            patient_egfr_ml_min: egfr,
+            icd10_code: Some("M10.0".to_string()),
+            ..Default::default()
+        };
+        let r = verify_prescription_and_claim(&rx);
+        assert_eq!(
+            r.verdict,
+            TaryaqVerdict::ClinicalContraindicationBlock,
+            "Colchicine+Clarithromycin at eGFR {} must hard-block",
+            egfr
+        );
+        assert_eq!(r.alert_code, "FATAL_CYP3A4_RENAL_CONTRAINDICATION");
+        assert_eq!(
+            wasm_evaluate_pair("Colchicine", Some("Clarithromycin"), egfr),
+            TaryaqVerdict::ClinicalContraindicationBlock
+        );
+    }
+
+    // Severe warning/avoid for eGFR >= 60 — NEVER ClinicalSafe!
+    for egfr in [60.0, 75.0, 90.0, 120.0] {
+        let rx = RxContext {
+            primary_drug: "Colchicine".to_string(),
+            concurrent_drug: Some("Clarithromycin".to_string()),
+            patient_egfr_ml_min: egfr,
+            icd10_code: Some("M10.0".to_string()),
+            ..Default::default()
+        };
+        let r = verify_prescription_and_claim(&rx);
+        assert_ne!(
+            r.verdict,
+            TaryaqVerdict::ClinicalSafe,
+            "Colchicine+Clarithromycin at eGFR {} must NEVER be CLINICAL_SAFE",
+            egfr
+        );
+        assert_eq!(r.verdict, TaryaqVerdict::ClinicalClaimCycleWarn);
+        assert_eq!(r.alert_code, "COLCHICINE_CLARITHROMYCIN_CYP3A4_AVOID_WARN");
+
+        // Commutative + Arabic + Brand parity
+        assert_eq!(
+            wasm_evaluate_pair("Clarithromycin", Some("Colchicine"), egfr),
+            TaryaqVerdict::ClinicalClaimCycleWarn
+        );
+        assert_eq!(
+            wasm_evaluate_pair("كولشيسين", Some("كلاريثروميسين"), egfr),
+            TaryaqVerdict::ClinicalClaimCycleWarn
+        );
+        assert_eq!(
+            wasm_evaluate_pair("Colchicine", Some("Klacid"), egfr),
+            TaryaqVerdict::ClinicalClaimCycleWarn
+        );
+    }
+
+    // Clinician ambient copilot must also fire CDS interrupt at normal eGFR >= 60
+    let soap = clinician_ambient_copilot(
+        "Patient presents with acute gout flare. Normal renal function eGFR 95.",
+        95.0,
+        "Colchicine, Clarithromycin",
+    )
+    .expect("SOAP note generated");
+    assert!(soap.cds_interrupt_triggered);
+    assert_eq!(
+        soap.cds_interrupt_code,
+        "COLCHICINE_CLARITHROMYCIN_CYP3A4_AVOID_WARN"
+    );
+}
+
+#[test]
+fn test_22_colchicine_monotherapy_esrd_dialysis_hard_block() {
+    for egfr in [5.0, 10.0, 14.9] {
+        let rx = RxContext {
+            primary_drug: "Colchicine".to_string(),
+            concurrent_drug: None,
+            patient_egfr_ml_min: egfr,
+            icd10_code: Some("M10.0".to_string()),
+            ..Default::default()
+        };
+        let r = verify_prescription_and_claim(&rx);
+        assert_eq!(
+            r.verdict,
+            TaryaqVerdict::ClinicalContraindicationBlock,
+            "Colchicine monotherapy in dialysis/ESRD (eGFR {}) must hard-block",
+            egfr
+        );
+        assert_eq!(r.alert_code, "COLCHICINE_ESRD_DIALYSIS_CONTRAINDICATION");
+        assert_eq!(
+            wasm_evaluate_pair("Colchicine", None, egfr),
+            TaryaqVerdict::ClinicalContraindicationBlock
+        );
+        assert_eq!(
+            wasm_evaluate_pair("كولشيسين", None, egfr),
+            TaryaqVerdict::ClinicalContraindicationBlock
+        );
+    }
+
+    // Clinician ambient copilot must also hard-block Colchicine in ESRD
+    let soap = clinician_ambient_copilot(
+        "ESRD patient on hemodialysis with acute gout flare. eGFR 8 mL/min.",
+        8.0,
+        "Colchicine",
+    )
+    .expect("SOAP note generated");
+    assert!(soap.cds_interrupt_triggered);
+    assert_eq!(
+        soap.cds_interrupt_code,
+        "COLCHICINE_ESRD_DIALYSIS_CONTRAINDICATION"
+    );
+
+    // Normal renal function monotherapy should remain safe
+    let rx_safe = RxContext {
+        primary_drug: "Colchicine".to_string(),
+        concurrent_drug: None,
+        patient_egfr_ml_min: 90.0,
+        icd10_code: Some("M10.0".to_string()),
+        ..Default::default()
+    };
+    let r_safe = verify_prescription_and_claim(&rx_safe);
+    assert_eq!(r_safe.verdict, TaryaqVerdict::ClinicalSafe);
+    assert_eq!(
+        wasm_evaluate_pair("Colchicine", None, 90.0),
+        TaryaqVerdict::ClinicalSafe
+    );
+}
+
+#[test]
+fn test_23_c99_wasm_formulary_single_source_of_truth_parity() {
+    let (drugs, classes, interactions, renal_rules) = c99_formulary_counts();
+    assert!(drugs >= 140, "Expected >= 140 drugs, got {}", drugs);
+    assert_eq!(classes, 54, "Expected 54 drug classes, got {}", classes);
+    assert!(
+        interactions >= 30,
+        "Expected >= 30 interactions, got {}",
+        interactions
+    );
+    assert!(
+        renal_rules >= 21,
+        "Expected >= 21 renal rules (incl. Colchicine ESRD), got {}",
+        renal_rules
+    );
+
+    let sha = c99_formulary_rules_sha256();
+    assert_eq!(sha.len(), 64, "Rules SHA-256 must be 64 hex chars");
+    assert!(sha.chars().all(|c| c.is_ascii_hexdigit()));
+}
