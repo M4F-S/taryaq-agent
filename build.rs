@@ -8,6 +8,8 @@ fn main() {
     let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
 
     println!("cargo:rerun-if-changed=adapters/taryaq_clinical_adapter.c");
+    println!("cargo:rerun-if-changed=adapters/taryaq_formulary_generated.c");
+    println!("cargo:rerun-if-changed=adapters/taryaq_formulary_generated.h");
     println!("cargo:rerun-if-changed=adapters/taryaq_rag_engine.c");
     println!("cargo:rerun-if-changed=adapters/grounding_shield.c");
     println!("cargo:rerun-if-changed=adapters/nibras_arabic_fademem_adapter.c");
@@ -15,11 +17,13 @@ fn main() {
     println!("cargo:rerun-if-changed=adapters/taryaq_adapters.h");
     println!("cargo:rerun-if-changed=adapters/taryaq_rag_engine.h");
     println!("cargo:rerun-if-changed=adapters/grounding_shield.h");
+    println!("cargo:rerun-if-changed=corpus/taryaq_clinical.db");
     println!("cargo:rerun-if-changed=build.rs");
 
     // Compile C99 safety engine via cc
     cc::Build::new()
         .file("adapters/taryaq_clinical_adapter.c")
+        .file("adapters/taryaq_formulary_generated.c")
         .file("adapters/taryaq_rag_engine.c")
         .file("adapters/grounding_shield.c")
         .file("adapters/nibras_arabic_fademem_adapter.c")
@@ -29,6 +33,7 @@ fn main() {
         .flag("-O2")
         .flag("-Wall")
         .flag("-Wextra")
+        .flag("-Werror")
         .compile("dubai_adapters");
 
     // Maintain adapters/libdubai_adapters.a linkage parity

@@ -33,9 +33,10 @@ pub use voice::{
     AudioFormat, AudioSegment, TranscriptionResult, VoiceError, VoicePipeline,
 };
 pub use safety::{
-    clinical_db_close, clinical_db_count_drugs, clinical_db_init, clinician_ambient_copilot,
-    patient_companion_consult, pharmacist_verification, triage_patient_symptoms,
-    verify_prescription_and_claim, verify_prescription_raw, ClinicalResult,
-    PatientCompanionResult, PharmacistResult, RxContext, SoapNote, TriageResult,
+    c99_formulary_counts, c99_formulary_rules_sha256, clinical_db_close, clinical_db_count_drugs,
+    clinical_db_init, clinician_ambient_copilot, patient_companion_consult, pharmacist_verification,
+    triage_patient_symptoms, verify_prescription_and_claim, verify_prescription_raw,
+    wasm_evaluate_pair, ClinicalResult, PatientCompanionResult, PharmacistResult, RxContext,
+    SoapNote, TriageResult,
 };
 pub use safety::{TaryaqTriageLevel, TaryaqVerdict};

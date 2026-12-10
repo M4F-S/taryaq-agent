@@ -239,6 +239,18 @@ extern "C" {
         patient_egfr: c_double,
         out_result: *mut TaryaqPatientCompanionResult,
     ) -> bool;
+
+    /* Pure ISO C99 / WASM generated formulary bindings (single source of truth) */
+    pub fn taryaq_c99_rules_sha256() -> *const c_char;
+    pub fn taryaq_c99_class_count() -> usize;
+    pub fn taryaq_c99_drug_count() -> usize;
+    pub fn taryaq_c99_interaction_count() -> usize;
+    pub fn taryaq_c99_renal_rule_count() -> usize;
+    pub fn taryaq_wasm_evaluate_pair(
+        primary_drug: *const c_char,
+        concurrent_drug: *const c_char,
+        egfr: c_double,
+    ) -> c_int;
 }
 
 #[cfg(test)]
