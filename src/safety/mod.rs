@@ -413,3 +413,198 @@ pub fn wasm_evaluate_pair(
         _ => TaryaqVerdict::ClinicalUnverifiedReview,
     }
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BiologicalSex {
+    Male,
+    Female,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CkdEpiResult {
+    pub valid: bool,
+    pub egfr_ml_min_1_73m2: f64,
+    pub ckd_stage: String,
+    pub stage_description: String,
+    pub citation: String,
+    pub error_reason: String,
+}
+
+pub fn scr_umol_to_mg_dl(scr_umol_l: f64) -> f64 {
+    unsafe { ffi::taryaq_scr_umol_to_mg_dl(scr_umol_l) }
+}
+
+pub fn calculate_ckd_epi_2021(scr_mg_dl: f64, age_years: f64, sex: BiologicalSex) -> CkdEpiResult {
+    let mut out = ffi::TaryaqCkdEpiResult::default();
+    let c_sex = match sex {
+        BiologicalSex::Male => ffi::TaryaqSex::Male,
+        BiologicalSex::Female => ffi::TaryaqSex::Female,
+    };
+    unsafe {
+        ffi::taryaq_ckd_epi_2021(scr_mg_dl, age_years, c_sex, &mut out);
+    }
+    CkdEpiResult {
+        valid: out.valid,
+        egfr_ml_min_1_73m2: out.egfr_ml_min_1_73m2,
+        ckd_stage: c_chars_to_string(&out.ckd_stage),
+        stage_description: c_chars_to_string(&out.stage_description),
+        citation: c_chars_to_string(&out.citation),
+        error_reason: c_chars_to_string(&out.error_reason),
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AscitesLevel {
+    None,
+    Mild,
+    ModerateSevere,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum EncephalopathyGrade {
+    None,
+    Grade1To2,
+    Grade3To4,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChildPughResult {
+    pub valid: bool,
+    pub score: i32,
+    pub child_class: char,
+    pub severity_label: String,
+    pub dosing_guidance: String,
+    pub citation: String,
+    pub error_reason: String,
+}
+
+pub fn calculate_child_pugh(
+    bilirubin_mg_dl: f64,
+    albumin_g_dl: f64,
+    inr: f64,
+    ascites: AscitesLevel,
+    encephalopathy: EncephalopathyGrade,
+) -> ChildPughResult {
+    let mut out = ffi::TaryaqChildPughResult::default();
+    let c_ascites = match ascites {
+        AscitesLevel::None => ffi::TaryaqAscites::None,
+        AscitesLevel::Mild => ffi::TaryaqAscites::Mild,
+        AscitesLevel::ModerateSevere => ffi::TaryaqAscites::ModerateSevere,
+    };
+    let c_enceph = match encephalopathy {
+        EncephalopathyGrade::None => ffi::TaryaqEncephalopathy::None,
+        EncephalopathyGrade::Grade1To2 => ffi::TaryaqEncephalopathy::Grade1To2,
+        EncephalopathyGrade::Grade3To4 => ffi::TaryaqEncephalopathy::Grade3To4,
+    };
+    unsafe {
+        ffi::taryaq_child_pugh_score(
+            bilirubin_mg_dl,
+            albumin_g_dl,
+            inr,
+            c_ascites,
+            c_enceph,
+            &mut out,
+        );
+    }
+    ChildPughResult {
+        valid: out.valid,
+        score: out.score,
+        child_class: (out.child_class as u8) as char,
+        severity_label: c_chars_to_string(&out.severity_label),
+        dosing_guidance: c_chars_to_string(&out.dosing_guidance),
+        citation: c_chars_to_string(&out.citation),
+        error_reason: c_chars_to_string(&out.error_reason),
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ControlledDurationResult {
+    pub is_controlled: bool,
+    pub allowed: bool,
+    pub schedule: String,
+    pub max_duration_days: u32,
+    pub max_refills: u32,
+    pub rx_validity_days: u32,
+    pub alert_code: String,
+    pub clinical_rationale: String,
+    pub doc_id: String,
+    pub section: String,
+    pub passage_sha256: String,
+}
+
+pub fn check_controlled_duration_cap(
+    drug_name: &str,
+    prescribed_days: u32,
+    refills_requested: u32,
+) -> ControlledDurationResult {
+    let mut out = ffi::TaryaqControlledDurationResult::default();
+    if let Ok(c_drug) = CString::new(drug_name) {
+        unsafe {
+            ffi::taryaq_check_controlled_duration_cap(
+                c_drug.as_ptr(),
+                prescribed_days,
+                refills_requested,
+                &mut out,
+            );
+        }
+    }
+    ControlledDurationResult {
+        is_controlled: out.is_controlled,
+        allowed: out.allowed,
+        schedule: c_chars_to_string(&out.schedule),
+        max_duration_days: out.max_duration_days,
+        max_refills: out.max_refills,
+        rx_validity_days: out.rx_validity_days,
+        alert_code: c_chars_to_string(&out.alert_code),
+        clinical_rationale: c_chars_to_string(&out.clinical_rationale),
+        doc_id: c_chars_to_string(&out.doc_id),
+        section: c_chars_to_string(&out.section),
+        passage_sha256: c_chars_to_string(&out.passage_sha256),
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DhaGraceMathResult {
+    pub grace_period_days: u32,
+    pub submission_delay_days: u32,
+    pub overdue_days: u32,
+    pub daily_penalty_rate_pct: f64,
+    pub total_penalty_rate_pct: f64,
+    pub net_claim_aed: f64,
+    pub penalty_aed: f64,
+    pub adjusted_net_aed: f64,
+    pub is_overdue: bool,
+    pub doc_id: String,
+    pub section: String,
+    pub passage_sha256: String,
+}
+
+pub fn compute_dha_sn03_2019_grace_math(
+    net_claim_aed: f64,
+    submission_delay_days: u32,
+    is_resubmission: bool,
+) -> DhaGraceMathResult {
+    let mut out = ffi::TaryaqDhaClaimMath::default();
+    unsafe {
+        ffi::taryaq_dha_sn03_2019_compute_grace_math(
+            net_claim_aed,
+            submission_delay_days,
+            is_resubmission,
+            &mut out,
+        );
+    }
+    DhaGraceMathResult {
+        grace_period_days: out.grace_period_days,
+        submission_delay_days: out.submission_delay_days,
+        overdue_days: out.overdue_days,
+        daily_penalty_rate_pct: out.daily_penalty_rate_pct,
+        total_penalty_rate_pct: out.total_penalty_rate_pct,
+        net_claim_aed: out.net_claim_aed,
+        penalty_aed: out.penalty_aed,
+        adjusted_net_aed: out.adjusted_net_aed,
+        is_overdue: out.is_overdue,
+        doc_id: c_chars_to_string(&out.doc_id),
+        section: c_chars_to_string(&out.section),
+        passage_sha256: c_chars_to_string(&out.passage_sha256),
+    }
+}

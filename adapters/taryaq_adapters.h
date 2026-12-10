@@ -153,6 +153,111 @@ bool taryaq_patient_companion_consult(
     taryaq_patient_companion_result_t *out_result
 );
 
+/* ========================================================================= */
+/* Clinical Calculators: CKD-EPI (2021) Race-Free eGFR & Child-Pugh          */
+/* ========================================================================= */
+typedef enum {
+    TARYAQ_SEX_MALE   = 0,
+    TARYAQ_SEX_FEMALE = 1
+} taryaq_sex_t;
+
+typedef struct {
+    bool   valid;
+    double egfr_ml_min_1_73m2;
+    char   ckd_stage[16];
+    char   stage_description[96];
+    char   citation[96];
+    char   error_reason[128];
+} taryaq_ckd_epi_result_t;
+
+double taryaq_scr_umol_to_mg_dl(double scr_umol_l);
+bool taryaq_ckd_epi_2021(
+    double scr_mg_dl,
+    double age_years,
+    taryaq_sex_t sex,
+    taryaq_ckd_epi_result_t *out_result
+);
+
+typedef enum {
+    TARYAQ_ASCITES_NONE            = 0,
+    TARYAQ_ASCITES_MILD            = 1,
+    TARYAQ_ASCITES_MODERATE_SEVERE = 2
+} taryaq_ascites_t;
+
+typedef enum {
+    TARYAQ_ENCEPH_NONE      = 0,
+    TARYAQ_ENCEPH_GRADE_1_2 = 1,
+    TARYAQ_ENCEPH_GRADE_3_4 = 2
+} taryaq_encephalopathy_t;
+
+typedef struct {
+    bool valid;
+    int  score;
+    char child_class;
+    char severity_label[64];
+    char dosing_guidance[192];
+    char citation[96];
+    char error_reason[128];
+} taryaq_child_pugh_result_t;
+
+bool taryaq_child_pugh_score(
+    double bilirubin_mg_dl,
+    double albumin_g_dl,
+    double inr,
+    taryaq_ascites_t ascites,
+    taryaq_encephalopathy_t encephalopathy,
+    taryaq_child_pugh_result_t *out_result
+);
+
+/* ========================================================================= */
+/* UAE Law 30/2021 Schedule 1/2 Controlled Substance Duration Caps           */
+/* ========================================================================= */
+typedef struct {
+    bool     is_controlled;
+    bool     allowed;
+    char     schedule[32];
+    uint32_t max_duration_days;
+    uint32_t max_refills;
+    uint32_t rx_validity_days;
+    char     alert_code[64];
+    char     clinical_rationale[256];
+    char     doc_id[64];
+    char     section[64];
+    char     passage_sha256[65];
+} taryaq_controlled_duration_result_t;
+
+bool taryaq_check_controlled_duration_cap(
+    const char *drug_name,
+    uint32_t prescribed_days,
+    uint32_t refills_requested,
+    taryaq_controlled_duration_result_t *out_result
+);
+
+/* ========================================================================= */
+/* Unified DHA SN 03/2019 30-Day (Initial) / 21-Day (Resubmission) Math      */
+/* ========================================================================= */
+typedef struct {
+    uint32_t grace_period_days;
+    uint32_t submission_delay_days;
+    uint32_t overdue_days;
+    double   daily_penalty_rate_pct;
+    double   total_penalty_rate_pct;
+    double   net_claim_aed;
+    double   penalty_aed;
+    double   adjusted_net_aed;
+    bool     is_overdue;
+    char     doc_id[64];
+    char     section[64];
+    char     passage_sha256[65];
+} taryaq_dha_claim_math_t;
+
+void taryaq_dha_sn03_2019_compute_grace_math(
+    double net_claim_aed,
+    uint32_t submission_delay_days,
+    bool is_resubmission,
+    taryaq_dha_claim_math_t *out_math
+);
+
 #ifdef __cplusplus
 }
 #endif

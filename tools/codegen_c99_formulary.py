@@ -273,6 +273,9 @@ const taryaq_c99_renal_rule_t  *taryaq_c99_lookup_renal_rule(int drug_id, double
 
 /* Pure freestanding WASM-ready safety evaluator (zero OS/network/SQLite syscalls) */
 int taryaq_wasm_evaluate_pair(const char *primary_drug, const char *concurrent_drug, double egfr);
+uint32_t taryaq_c99_law30_max_days(const char *schedule);
+uint32_t taryaq_c99_law30_max_refills(const char *schedule);
+int taryaq_wasm_check_controlled_duration(const char *drug_name, uint32_t prescribed_days, uint32_t refills_requested);
 
 #ifdef __cplusplus
 }}
@@ -717,6 +720,60 @@ int taryaq_wasm_evaluate_pair(const char *primary_drug, const char *concurrent_d
         return TARYAQ_WASM_CONTROLLED_GATE;
     }}
 
+    return TARYAQ_WASM_SAFE;
+}}
+
+uint32_t taryaq_c99_law30_max_days(const char *schedule) {{
+    if (!schedule || schedule[0] == '\\0') return 0u;
+    if (c99_streq_nocase(schedule, "Narcotic") ||
+        c99_streq_nocase(schedule, "Schedule_1") ||
+        c99_streq_nocase(schedule, "SCHEDULE_1_NARCOTIC")) {{
+        return 15u;
+    }}
+    if (c99_streq_nocase(schedule, "Controlled_A") ||
+        c99_streq_nocase(schedule, "Controlled_B") ||
+        c99_streq_nocase(schedule, "Semi_Controlled") ||
+        c99_streq_nocase(schedule, "Schedule_2") ||
+        c99_streq_nocase(schedule, "SCHEDULE_2_PSYCHOTROPIC")) {{
+        return 30u;
+    }}
+    return 0u;
+}}
+
+uint32_t taryaq_c99_law30_max_refills(const char *schedule) {{
+    if (!schedule || schedule[0] == '\\0') return 0u;
+    if (c99_streq_nocase(schedule, "Narcotic") ||
+        c99_streq_nocase(schedule, "Schedule_1") ||
+        c99_streq_nocase(schedule, "SCHEDULE_1_NARCOTIC")) {{
+        return 0u;
+    }}
+    if (c99_streq_nocase(schedule, "Controlled_A") ||
+        c99_streq_nocase(schedule, "Controlled_B") ||
+        c99_streq_nocase(schedule, "Semi_Controlled") ||
+        c99_streq_nocase(schedule, "Schedule_2") ||
+        c99_streq_nocase(schedule, "SCHEDULE_2_PSYCHOTROPIC")) {{
+        return 1u;
+    }}
+    return 0u;
+}}
+
+int taryaq_wasm_check_controlled_duration(const char *drug_name, uint32_t prescribed_days, uint32_t refills_requested) {{
+    if (!drug_name || drug_name[0] == '\\0') {{
+        return TARYAQ_WASM_CONTRAINDICATION_BLOCK;
+    }}
+    const taryaq_c99_drug_t *d = taryaq_c99_lookup_drug(drug_name);
+    if (!d) {{
+        return TARYAQ_WASM_UNVERIFIED_REVIEW;
+    }}
+    if (!d->is_controlled_uae) {{
+        return TARYAQ_WASM_SAFE;
+    }}
+    uint32_t max_days = taryaq_c99_law30_max_days(d->schedule_law_30_2021);
+    uint32_t max_refills = taryaq_c99_law30_max_refills(d->schedule_law_30_2021);
+    if (max_days == 0u) max_days = 30u;
+    if (prescribed_days == 0u || prescribed_days > max_days || refills_requested > max_refills) {{
+        return TARYAQ_WASM_CONTRAINDICATION_BLOCK;
+    }}
     return TARYAQ_WASM_SAFE;
 }}
 """

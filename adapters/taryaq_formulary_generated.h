@@ -111,6 +111,9 @@ const taryaq_c99_renal_rule_t  *taryaq_c99_lookup_renal_rule(int drug_id, double
 
 /* Pure freestanding WASM-ready safety evaluator (zero OS/network/SQLite syscalls) */
 int taryaq_wasm_evaluate_pair(const char *primary_drug, const char *concurrent_drug, double egfr);
+uint32_t taryaq_c99_law30_max_days(const char *schedule);
+uint32_t taryaq_c99_law30_max_refills(const char *schedule);
+int taryaq_wasm_check_controlled_duration(const char *drug_name, uint32_t prescribed_days, uint32_t refills_requested);
 
 #ifdef __cplusplus
 }
