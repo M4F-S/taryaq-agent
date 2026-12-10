@@ -421,7 +421,7 @@ impl PharmacistVerificationConsole {
     }
 
     /// DHA SN 03/2019 Claims Penalty Engine (§3.7 & §3.8)
-    /// 0.03% per calendar day overdue past statutory 30-day window
+    /// Unified via canonical C99 `taryaq_dha_sn03_2019_compute_grace_math`.
     pub fn scrub_dha_claims(
         &self,
         net_claim_aed: f64,
@@ -429,32 +429,32 @@ impl PharmacistVerificationConsole {
         is_resubmission: bool,
         resubmission_delay_days: Option<u32>,
     ) -> DhaPenaltyBreakdown {
-        let (statutory_rule, grace_period, delay_days) = if is_resubmission {
+        let (statutory_rule, delay_days) = if is_resubmission {
             (
                 "DHA SN 03/2019 §3.8.1 (Resubmission Window: 21 calendar days from Remittance Advice)",
-                21,
                 resubmission_delay_days.unwrap_or(submission_delay_days),
             )
         } else {
             (
                 "DHA SN 03/2019 §3.7.1 (Initial Claim Window: 30 calendar days from encounter)",
-                30,
                 submission_delay_days,
             )
         };
 
-        let overdue_days = delay_days.saturating_sub(grace_period);
-        let daily_rate = 0.0003; // 0.03% per day
-        let total_rate = overdue_days as f64 * daily_rate;
-        let penalty_aed = round_2dec(net_claim_aed * total_rate);
-        let adjusted_net = (net_claim_aed - penalty_aed).max(0.0);
+        let c_math = crate::safety::compute_dha_sn03_2019_grace_math(
+            net_claim_aed,
+            delay_days,
+            is_resubmission,
+        );
+        let penalty_aed = round_2dec(c_math.penalty_aed);
+        let adjusted_net = (c_math.net_claim_aed - penalty_aed).max(0.0);
 
-        let (alert_code, warning_msg) = if overdue_days > 0 {
+        let (alert_code, warning_msg) = if c_math.is_overdue {
             (
                 Some("DHA_SN_03_2019_LATE_SUBMISSION_WARNING".to_string()),
                 Some(format!(
                     "DHA SN 03/2019 Claim Submission Delayed by {} days ({} days overdue past {}-day statutory window). Statutory penalty rate: {:.4}% (0.03%/day). Penalty AED: {:.2}. Adjusted Net Claim: AED {:.2}.",
-                    delay_days, overdue_days, grace_period, total_rate * 100.0, penalty_aed, adjusted_net
+                    delay_days, c_math.overdue_days, c_math.grace_period_days, c_math.total_penalty_rate_pct, penalty_aed, adjusted_net
                 )),
             )
         } else {
@@ -463,12 +463,12 @@ impl PharmacistVerificationConsole {
 
         DhaPenaltyBreakdown {
             statutory_rule: statutory_rule.to_string(),
-            net_claim_aed,
+            net_claim_aed: c_math.net_claim_aed,
             submission_delay_days: delay_days,
-            statutory_grace_period_days: grace_period,
-            overdue_days,
-            statutory_penalty_rate_pct_per_day: 0.03,
-            total_penalty_rate_pct: total_rate * 100.0,
+            statutory_grace_period_days: c_math.grace_period_days,
+            overdue_days: c_math.overdue_days,
+            statutory_penalty_rate_pct_per_day: c_math.daily_penalty_rate_pct,
+            total_penalty_rate_pct: c_math.total_penalty_rate_pct,
             penalty_amount_aed: penalty_aed,
             adjusted_net_claim_aed: adjusted_net,
             denial_alert_code: alert_code,

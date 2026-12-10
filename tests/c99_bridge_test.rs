@@ -523,3 +523,127 @@ fn test_23_c99_wasm_formulary_single_source_of_truth_parity() {
     assert_eq!(sha.len(), 64, "Rules SHA-256 must be 64 hex chars");
     assert!(sha.chars().all(|c| c.is_ascii_hexdigit()));
 }
+
+#[test]
+fn test_24_ckd_epi_2021_egfr_calculator() {
+    // 1. Male, 55y, SCr 1.2 mg/dL -> 71.42 mL/min/1.73m2 (G2)
+    let male = calculate_ckd_epi_2021(1.2, 55.0, BiologicalSex::Male);
+    assert!(male.valid);
+    assert!((male.egfr_ml_min_1_73m2 - 71.4178).abs() < 0.01, "got {}", male.egfr_ml_min_1_73m2);
+    assert_eq!(male.ckd_stage, "G2");
+    assert!(male.citation.contains("CKD-EPI 2021"));
+
+    // 2. Female, 65y, SCr 0.6 mg/dL -> 99.55 mL/min/1.73m2 (G1)
+    let female = calculate_ckd_epi_2021(0.6, 65.0, BiologicalSex::Female);
+    assert!(female.valid);
+    assert!((female.egfr_ml_min_1_73m2 - 99.5491).abs() < 0.01, "got {}", female.egfr_ml_min_1_73m2);
+    assert_eq!(female.ckd_stage, "G1");
+
+    // 3. Female, 70y, SCr 3.5 mg/dL -> 13.48 mL/min/1.73m2 (G5)
+    let esrd = calculate_ckd_epi_2021(3.5, 70.0, BiologicalSex::Female);
+    assert!(esrd.valid);
+    assert!((esrd.egfr_ml_min_1_73m2 - 13.4783).abs() < 0.01, "got {}", esrd.egfr_ml_min_1_73m2);
+    assert_eq!(esrd.ckd_stage, "G5");
+
+    // 4. Fail-closed on NaN, zero, or underage
+    assert!(!calculate_ckd_epi_2021(f64::NAN, 50.0, BiologicalSex::Male).valid);
+    assert!(!calculate_ckd_epi_2021(0.0, 50.0, BiologicalSex::Male).valid);
+    assert!(!calculate_ckd_epi_2021(1.0, 12.0, BiologicalSex::Female).valid);
+}
+
+#[test]
+fn test_25_child_pugh_hepatic_calculator() {
+    // 1. Class A (score 5)
+    let class_a = calculate_child_pugh(1.0, 4.0, 1.1, AscitesLevel::None, EncephalopathyGrade::None);
+    assert!(class_a.valid);
+    assert_eq!(class_a.score, 5);
+    assert_eq!(class_a.child_class, 'A');
+
+    // 2. Class B (score 8: bili 1.5=1, alb 3.0=2, inr 1.9=2, mild ascites=2, none enceph=1)
+    let class_b = calculate_child_pugh(1.5, 3.0, 1.9, AscitesLevel::Mild, EncephalopathyGrade::None);
+    assert!(class_b.valid);
+    assert_eq!(class_b.score, 8);
+    assert_eq!(class_b.child_class, 'B');
+
+    // 3. Class C (score 13: bili 4.2=3, alb 2.2=3, inr 2.6=3, mild=2, grade1_2=2)
+    let class_c = calculate_child_pugh(4.2, 2.2, 2.6, AscitesLevel::Mild, EncephalopathyGrade::Grade1To2);
+    assert!(class_c.valid);
+    assert_eq!(class_c.score, 13);
+    assert_eq!(class_c.child_class, 'C');
+
+    // 4. Fail-closed on invalid labs
+    let invalid = calculate_child_pugh(f64::NAN, 3.5, 1.2, AscitesLevel::None, EncephalopathyGrade::None);
+    assert!(!invalid.valid);
+    assert_eq!(invalid.child_class, 'X');
+}
+
+#[test]
+fn test_26_uae_law_30_2021_schedule_1_2_duration_caps() {
+    // Schedule 1 Narcotic (Morphine): max 15 days, 0 refills
+    let m_ok = check_controlled_duration_cap("Morphine", 15, 0);
+    assert!(m_ok.is_controlled);
+    assert!(m_ok.allowed);
+    assert_eq!(m_ok.max_duration_days, 15);
+    assert_eq!(m_ok.max_refills, 0);
+    assert_eq!(m_ok.rx_validity_days, 3);
+    assert_eq!(
+        m_ok.passage_sha256,
+        "db3784e039babf3aba1c47a3953098a282a7c6da0b2365df0b2b763ac72eb3f2"
+    );
+
+    let m_over = check_controlled_duration_cap("Morphine", 20, 0);
+    assert!(m_over.is_controlled);
+    assert!(!m_over.allowed);
+    assert_eq!(m_over.alert_code, "UAE_LAW_30_2021_SCHEDULE_1_DURATION_EXCEEDED");
+
+    let m_refill = check_controlled_duration_cap("Morphine", 10, 1);
+    assert!(m_refill.is_controlled);
+    assert!(!m_refill.allowed);
+    assert_eq!(m_refill.alert_code, "UAE_LAW_30_2021_SCHEDULE_1_REFILL_PROHIBITED");
+
+    // Schedule 2 Psychotropic (Diazepam): max 30 days
+    let d_ok = check_controlled_duration_cap("Diazepam", 30, 0);
+    assert!(d_ok.is_controlled);
+    assert!(d_ok.allowed);
+    assert_eq!(d_ok.max_duration_days, 30);
+    assert_eq!(
+        d_ok.passage_sha256,
+        "3c3a4413bc0776cc4a2505abf61bbcc650d895150e033161eb3a30c3f20fbc12"
+    );
+
+    let d_over = check_controlled_duration_cap("Diazepam", 45, 0);
+    assert!(d_over.is_controlled);
+    assert!(!d_over.allowed);
+    assert_eq!(d_over.alert_code, "UAE_LAW_30_2021_SCHEDULE_2_DURATION_EXCEEDED");
+
+    // Non-controlled drug
+    let para = check_controlled_duration_cap("Paracetamol", 30, 2);
+    assert!(!para.is_controlled);
+    assert!(para.allowed);
+}
+
+#[test]
+fn test_27_unified_dha_sn03_2019_grace_math() {
+    let on_time = compute_dha_sn03_2019_grace_math(10_000.0, 30, false);
+    assert_eq!(on_time.grace_period_days, 30);
+    assert_eq!(on_time.overdue_days, 0);
+    assert_eq!(on_time.penalty_aed, 0.0);
+    assert!(!on_time.is_overdue);
+    assert_eq!(on_time.section, "§3.7.1");
+
+    let late_init = compute_dha_sn03_2019_grace_math(10_000.0, 45, false);
+    assert_eq!(late_init.grace_period_days, 30);
+    assert_eq!(late_init.overdue_days, 15);
+    assert!((late_init.penalty_aed - 45.0).abs() < 1e-6);
+    assert!((late_init.adjusted_net_aed - 9955.0).abs() < 1e-6);
+    assert!(late_init.is_overdue);
+    assert_eq!(late_init.section, "§3.7.2");
+
+    let late_resub = compute_dha_sn03_2019_grace_math(4_000.0, 31, true);
+    assert_eq!(late_resub.grace_period_days, 21);
+    assert_eq!(late_resub.overdue_days, 10);
+    assert!((late_resub.penalty_aed - 12.0).abs() < 1e-6);
+    assert!((late_resub.adjusted_net_aed - 3988.0).abs() < 1e-6);
+    assert!(late_resub.is_overdue);
+    assert_eq!(late_resub.section, "§3.8.4");
+}

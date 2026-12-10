@@ -17,8 +17,8 @@
     "UAE_LAW_30_2021": {
       "file": "uae_controlled_substances.txt",
       "title": "UAE Federal Decree Law No. 30 of 2021 on Combating Narcotics and Psychotropic Substances",
-      "sha256": "fa69f2d0ec5a70ecfab8f13fb0e872f184bb2e95e96ef5a7ac3d41c3a8165774",
-      "chunk_count": 1
+      "sha256": "d83d9f97f5f34548fda65f95ccf1fda8da563fbc79e814f3c830531dcef4658b",
+      "chunk_count": 3
     }
   },
   "chunks": {
@@ -133,6 +133,20 @@
       "title": "Controlled and Semi-Controlled Substance Dispensing Protocol",
       "passage_sha256": "e0d15014d33abf8dfd4e142648f7f470a515444d7c237fee4c198b434c0978a0",
       "passage_preview": "All narcotics, psychotropics, and controlled medications (including Morphine, Tramadol, Fentanyl, Oxycodone, Ketamine, B..."
+    },
+    "UAE_LAW_30_2021_SCHEDULE_1_NARCOTIC": {
+      "doc_id": "UAE_LAW_30_2021",
+      "section": "SCHEDULE_1_NARCOTIC",
+      "title": "UAE Law 30/2021 Schedule 1 Narcotic Duration and Refill Caps",
+      "passage_sha256": "db3784e039babf3aba1c47a3953098a282a7c6da0b2365df0b2b763ac72eb3f2",
+      "passage_preview": "Under UAE Federal Decree-Law No. 30 of 2021 on Combating Narcotics and Psychotropic Substances and DHA/MOHAP controlled ..."
+    },
+    "UAE_LAW_30_2021_SCHEDULE_2_PSYCHOTROPIC": {
+      "doc_id": "UAE_LAW_30_2021",
+      "section": "SCHEDULE_2_PSYCHOTROPIC",
+      "title": "UAE Law 30/2021 Schedule 2 Psychotropic and Controlled Duration Caps",
+      "passage_sha256": "3c3a4413bc0776cc4a2505abf61bbcc650d895150e033161eb3a30c3f20fbc12",
+      "passage_preview": "Under UAE Federal Decree-Law No. 30 of 2021 and UAE Unified Controlled Prescribing Standards, Schedule 2 psychotropic an..."
     }
   }
 }
