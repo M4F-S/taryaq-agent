@@ -596,15 +596,15 @@ taryaq_result_t taryaq_verify_prescription_and_claim(const taryaq_rx_context_t *
         return res;
     }
 
-    /* 3. DHA eClaimLink & Ejadah Scrubber (SN 03/2019 Statutory Late Penalty) */
-    /* Statutory 30-day window: calculate overdue days = max(0, submission_days - 30) */
-    uint32_t overdue_days = (rx->submission_delay_days > 30) ? (rx->submission_delay_days - 30) : 0;
-    if (overdue_days > 0) {
+    /* 3. DHA eClaimLink & Ejadah Scrubber (SN 03/2019 Unified Statutory Late Penalty) */
+    taryaq_dha_claim_math_t dha_math;
+    taryaq_dha_sn03_2019_compute_grace_math(0.0, rx->submission_delay_days, false, &dha_math);
+    if (dha_math.is_overdue) {
         res.verdict = CLINICAL_CLAIM_CYCLE_WARN;
         snprintf(res.alert_code, sizeof(res.alert_code), "%s", "DHA_SN03_2019_DELAY_PENALTY_EXPOSURE");
         snprintf(res.clinical_rationale, sizeof(res.clinical_rationale),
-                 "Claim Cycle Warning: Submission is %u day(s) overdue past statutory 30-day window (%u total days) under DHA SN 03/2019; subject to 0.03%%/day delay penalty (%.4f%%).",
-                 overdue_days, rx->submission_delay_days, (double)overdue_days * 0.03);
+                 "Claim Cycle Warning: Submission is %u day(s) overdue past statutory %u-day window (%u total days) under DHA SN 03/2019; subject to 0.03%%/day delay penalty (%.4f%%).",
+                 dha_math.overdue_days, dha_math.grace_period_days, rx->submission_delay_days, dha_math.total_penalty_rate_pct);
 
         taryaq_rag_hit_t hit;
         if (taryaq_rag_lookup_clause("DHA_SN_03_2019", "§3.7.2", &hit)) {
@@ -612,9 +612,9 @@ taryaq_result_t taryaq_verify_prescription_and_claim(const taryaq_rx_context_t *
             snprintf(res.section, sizeof(res.section), "%s", hit.section);
             snprintf(res.passage_sha256, sizeof(res.passage_sha256), "%s", hit.passage_sha256);
         } else {
-            snprintf(res.doc_id, sizeof(res.doc_id), "%s", "DHA_SN_03_2019");
-            snprintf(res.section, sizeof(res.section), "%s", "§3.7.2");
-            snprintf(res.passage_sha256, sizeof(res.passage_sha256), "%s", DHA_SN03_2019_SEC_3_7_2_SHA256);
+            snprintf(res.doc_id, sizeof(res.doc_id), "%s", dha_math.doc_id);
+            snprintf(res.section, sizeof(res.section), "%s", dha_math.section);
+            snprintf(res.passage_sha256, sizeof(res.passage_sha256), "%s", dha_math.passage_sha256);
         }
         return res;
     }
@@ -1181,19 +1181,21 @@ bool taryaq_pharmacist_verification(
             sizeof(out_result->polypharmacy_matrix_json) - matrix_len, "]");
     }
 
-    /* DHA SN 03/2019 Claim Scrubber */
-    out_result->overdue_days = (submission_delay_days > 30) ? (submission_delay_days - 30) : 0;
-    out_result->penalty_rate_pct = (double)out_result->overdue_days * 0.03;
-    out_result->penalty_aed = (net_claim_aed * out_result->penalty_rate_pct) / 100.0;
-    out_result->adjusted_net_aed = net_claim_aed - out_result->penalty_aed;
+    /* DHA SN 03/2019 Claim Scrubber (Unified C99 Grace Math) */
+    taryaq_dha_claim_math_t dha_math;
+    taryaq_dha_sn03_2019_compute_grace_math(net_claim_aed, submission_delay_days, false, &dha_math);
+    out_result->overdue_days = dha_math.overdue_days;
+    out_result->penalty_rate_pct = dha_math.total_penalty_rate_pct;
+    out_result->penalty_aed = dha_math.penalty_aed;
+    out_result->adjusted_net_aed = dha_math.adjusted_net_aed;
 
-    if (out_result->overdue_days > 0) {
+    if (dha_math.is_overdue) {
         out_result->claim_cycle_warn = true;
         snprintf(out_result->claim_alert_code, sizeof(out_result->claim_alert_code), "%s", "DHA_SN03_2019_DELAY_PENALTY_EXPOSURE");
         if (out_result->evidence_doc_id[0] == '\0') {
-            snprintf(out_result->evidence_doc_id, sizeof(out_result->evidence_doc_id), "%s", "DHA_SN_03_2019");
-            snprintf(out_result->evidence_section, sizeof(out_result->evidence_section), "%s", "§3.7.2");
-            snprintf(out_result->evidence_sha256, sizeof(out_result->evidence_sha256), "%s", DHA_SN03_2019_SEC_3_7_2_SHA256);
+            snprintf(out_result->evidence_doc_id, sizeof(out_result->evidence_doc_id), "%s", dha_math.doc_id);
+            snprintf(out_result->evidence_section, sizeof(out_result->evidence_section), "%s", dha_math.section);
+            snprintf(out_result->evidence_sha256, sizeof(out_result->evidence_sha256), "%s", dha_math.passage_sha256);
         }
     }
 
@@ -1283,6 +1285,326 @@ bool taryaq_patient_companion_consult(
         "علامات تستدعي الاتصال الفوري: ألم في الصدر، ضيق تنفس حاد، دوخة مفاجئة أو خفقان، طفح جلدي حاد، أو آلام عضلية شديدة مع تغير لون البول.");
 
     return true;
+}
+
+/* ========================================================================= */
+/* Clinical Calculators: CKD-EPI (2021) Race-Free eGFR & Child-Pugh          */
+/* ========================================================================= */
+
+double taryaq_scr_umol_to_mg_dl(double scr_umol_l) {
+    if (!isfinite(scr_umol_l) || scr_umol_l <= 0.0) return 0.0;
+    return scr_umol_l / 88.4;
+}
+
+bool taryaq_ckd_epi_2021(
+    double scr_mg_dl,
+    double age_years,
+    taryaq_sex_t sex,
+    taryaq_ckd_epi_result_t *out_result
+) {
+    if (!out_result) return false;
+    memset(out_result, 0, sizeof(*out_result));
+    out_result->valid = false;
+    snprintf(out_result->ckd_stage, sizeof(out_result->ckd_stage), "%s", "INVALID");
+    snprintf(out_result->citation, sizeof(out_result->citation), "%s",
+             "Inker et al., NEJM 2021 (CKD-EPI 2021 Race-Free); KDIGO 2024");
+
+    if (!isfinite(scr_mg_dl) || scr_mg_dl < 0.1 || scr_mg_dl > 30.0) {
+        snprintf(out_result->error_reason, sizeof(out_result->error_reason), "%s",
+                 "Invalid serum creatinine: must be finite and between 0.1 and 30.0 mg/dL.");
+        return false;
+    }
+    if (!isfinite(age_years) || age_years < 18.0 || age_years > 120.0) {
+        snprintf(out_result->error_reason, sizeof(out_result->error_reason), "%s",
+                 "Invalid age: CKD-EPI 2021 adult equation requires finite age between 18 and 120 years.");
+        return false;
+    }
+    if (sex != TARYAQ_SEX_MALE && sex != TARYAQ_SEX_FEMALE) {
+        snprintf(out_result->error_reason, sizeof(out_result->error_reason), "%s",
+                 "Invalid biological sex parameter (must be TARYAQ_SEX_MALE or TARYAQ_SEX_FEMALE).");
+        return false;
+    }
+
+    double kappa = (sex == TARYAQ_SEX_FEMALE) ? 0.7 : 0.9;
+    double alpha = (sex == TARYAQ_SEX_FEMALE) ? -0.241 : -0.302;
+    double sex_factor = (sex == TARYAQ_SEX_FEMALE) ? 1.012 : 1.0;
+
+    double ratio = scr_mg_dl / kappa;
+    double min_term = (ratio < 1.0) ? pow(ratio, alpha) : 1.0;
+    double max_term = (ratio > 1.0) ? pow(ratio, -1.200) : 1.0;
+    double age_term = pow(0.9938, age_years);
+
+    double egfr = 142.0 * min_term * max_term * age_term * sex_factor;
+    if (!isfinite(egfr) || egfr <= 0.0) {
+        snprintf(out_result->error_reason, sizeof(out_result->error_reason), "%s",
+                 "CKD-EPI 2021 computation produced non-finite result.");
+        return false;
+    }
+
+    out_result->valid = true;
+    out_result->egfr_ml_min_1_73m2 = egfr;
+
+    if (egfr >= 90.0) {
+        snprintf(out_result->ckd_stage, sizeof(out_result->ckd_stage), "%s", "G1");
+        snprintf(out_result->stage_description, sizeof(out_result->stage_description), "%s",
+                 "G1 (Normal or high: >= 90 mL/min/1.73m2)");
+    } else if (egfr >= 60.0) {
+        snprintf(out_result->ckd_stage, sizeof(out_result->ckd_stage), "%s", "G2");
+        snprintf(out_result->stage_description, sizeof(out_result->stage_description), "%s",
+                 "G2 (Mildly decreased: 60-89 mL/min/1.73m2)");
+    } else if (egfr >= 45.0) {
+        snprintf(out_result->ckd_stage, sizeof(out_result->ckd_stage), "%s", "G3a");
+        snprintf(out_result->stage_description, sizeof(out_result->stage_description), "%s",
+                 "G3a (Mildly to moderately decreased: 45-59 mL/min/1.73m2)");
+    } else if (egfr >= 30.0) {
+        snprintf(out_result->ckd_stage, sizeof(out_result->ckd_stage), "%s", "G3b");
+        snprintf(out_result->stage_description, sizeof(out_result->stage_description), "%s",
+                 "G3b (Moderately to severely decreased: 30-44 mL/min/1.73m2)");
+    } else if (egfr >= 15.0) {
+        snprintf(out_result->ckd_stage, sizeof(out_result->ckd_stage), "%s", "G4");
+        snprintf(out_result->stage_description, sizeof(out_result->stage_description), "%s",
+                 "G4 (Severely decreased: 15-29 mL/min/1.73m2)");
+    } else {
+        snprintf(out_result->ckd_stage, sizeof(out_result->ckd_stage), "%s", "G5");
+        snprintf(out_result->stage_description, sizeof(out_result->stage_description), "%s",
+                 "G5 (Kidney failure / ESRD: < 15 mL/min/1.73m2)");
+    }
+
+    return true;
+}
+
+bool taryaq_child_pugh_score(
+    double bilirubin_mg_dl,
+    double albumin_g_dl,
+    double inr,
+    taryaq_ascites_t ascites,
+    taryaq_encephalopathy_t encephalopathy,
+    taryaq_child_pugh_result_t *out_result
+) {
+    if (!out_result) return false;
+    memset(out_result, 0, sizeof(*out_result));
+    out_result->valid = false;
+    out_result->child_class = 'X';
+    snprintf(out_result->citation, sizeof(out_result->citation), "%s",
+             "Pugh et al., Br J Surg 1973; Child-Turcotte-Pugh Hepatic Classification");
+
+    if (!isfinite(bilirubin_mg_dl) || bilirubin_mg_dl <= 0.0 || bilirubin_mg_dl > 100.0) {
+        snprintf(out_result->error_reason, sizeof(out_result->error_reason), "%s",
+                 "Invalid total bilirubin: must be finite and between 0.01 and 100.0 mg/dL.");
+        return false;
+    }
+    if (!isfinite(albumin_g_dl) || albumin_g_dl <= 0.0 || albumin_g_dl > 10.0) {
+        snprintf(out_result->error_reason, sizeof(out_result->error_reason), "%s",
+                 "Invalid serum albumin: must be finite and between 0.01 and 10.0 g/dL.");
+        return false;
+    }
+    if (!isfinite(inr) || inr <= 0.0 || inr > 20.0) {
+        snprintf(out_result->error_reason, sizeof(out_result->error_reason), "%s",
+                 "Invalid INR: must be finite and between 0.01 and 20.0.");
+        return false;
+    }
+    if ((int)ascites < TARYAQ_ASCITES_NONE || (int)ascites > TARYAQ_ASCITES_MODERATE_SEVERE) {
+        snprintf(out_result->error_reason, sizeof(out_result->error_reason), "%s",
+                 "Invalid ascites classification.");
+        return false;
+    }
+    if ((int)encephalopathy < TARYAQ_ENCEPH_NONE || (int)encephalopathy > TARYAQ_ENCEPH_GRADE_3_4) {
+        snprintf(out_result->error_reason, sizeof(out_result->error_reason), "%s",
+                 "Invalid hepatic encephalopathy grade.");
+        return false;
+    }
+
+    int pts = 0;
+    /* Total Bilirubin (mg/dL): <2.0 -> 1, 2.0-3.0 -> 2, >3.0 -> 3 */
+    if (bilirubin_mg_dl < 2.0) pts += 1;
+    else if (bilirubin_mg_dl <= 3.0) pts += 2;
+    else pts += 3;
+
+    /* Serum Albumin (g/dL): >3.5 -> 1, 2.8-3.5 -> 2, <2.8 -> 3 */
+    if (albumin_g_dl > 3.5) pts += 1;
+    else if (albumin_g_dl >= 2.8) pts += 2;
+    else pts += 3;
+
+    /* INR: <1.7 -> 1, 1.7-2.3 -> 2, >2.3 -> 3 */
+    if (inr < 1.7) pts += 1;
+    else if (inr <= 2.3) pts += 2;
+    else pts += 3;
+
+    /* Ascites: None -> 1, Mild -> 2, Moderate/Severe -> 3 */
+    pts += (int)ascites + 1;
+
+    /* Encephalopathy: None -> 1, Grade I-II -> 2, Grade III-IV -> 3 */
+    pts += (int)encephalopathy + 1;
+
+    out_result->valid = true;
+    out_result->score = pts;
+
+    if (pts <= 6) {
+        out_result->child_class = 'A';
+        snprintf(out_result->severity_label, sizeof(out_result->severity_label), "%s",
+                 "Class A (Well-compensated cirrhosis: 5-6 points)");
+        snprintf(out_result->dosing_guidance, sizeof(out_result->dosing_guidance), "%s",
+                 "Standard hepatic dosing generally tolerated; monitor LFTs for hepatotoxic agents.");
+    } else if (pts <= 9) {
+        out_result->child_class = 'B';
+        snprintf(out_result->severity_label, sizeof(out_result->severity_label), "%s",
+                 "Class B (Significant hepatic compromise: 7-9 points)");
+        snprintf(out_result->dosing_guidance, sizeof(out_result->dosing_guidance), "%s",
+                 "Hepatic dose reduction required (typically 50% for CYP-cleared drugs, opioids, and colchicine); avoid NSAIDs.");
+    } else {
+        out_result->child_class = 'C';
+        snprintf(out_result->severity_label, sizeof(out_result->severity_label), "%s",
+                 "Class C (Decompensated cirrhosis: 10-15 points)");
+        snprintf(out_result->dosing_guidance, sizeof(out_result->dosing_guidance), "%s",
+                 "Avoid hepatically cleared narrow-TI drugs (statins, opioids, sedatives, warfarin without close INR); high toxicity risk.");
+    }
+
+    return true;
+}
+
+/* ========================================================================= */
+/* UAE Law 30/2021 Schedule 1/2 Controlled Substance Duration Caps           */
+/* ========================================================================= */
+
+bool taryaq_check_controlled_duration_cap(
+    const char *drug_name,
+    uint32_t prescribed_days,
+    uint32_t refills_requested,
+    taryaq_controlled_duration_result_t *out_result
+) {
+    if (!out_result) return false;
+    memset(out_result, 0, sizeof(*out_result));
+
+    if (!drug_name || drug_name[0] == '\0') {
+        out_result->allowed = false;
+        snprintf(out_result->alert_code, sizeof(out_result->alert_code), "%s", "INVALID_DRUG_NAME");
+        snprintf(out_result->clinical_rationale, sizeof(out_result->clinical_rationale), "%s",
+                 "Blocked: Missing medication name for UAE Law 30/2021 controlled schedule check.");
+        return false;
+    }
+
+    const taryaq_c99_drug_t *c99_d = taryaq_c99_lookup_drug(drug_name);
+    if (!c99_d) {
+        out_result->allowed = false;
+        snprintf(out_result->alert_code, sizeof(out_result->alert_code), "%s",
+                 "UNVERIFIED_DRUG_REQUIRES_PHARMACIST_REVIEW");
+        snprintf(out_result->clinical_rationale, sizeof(out_result->clinical_rationale), "%s",
+                 "Fail-Closed Gate: Medication not found in sovereign formulary for UAE Law 30/2021 check.");
+        return false;
+    }
+
+    if (!c99_d->is_controlled_uae) {
+        out_result->is_controlled = false;
+        out_result->allowed = true;
+        snprintf(out_result->schedule, sizeof(out_result->schedule), "%s", "NON_CONTROLLED");
+        snprintf(out_result->alert_code, sizeof(out_result->alert_code), "%s", "NON_CONTROLLED_MEDICATION");
+        snprintf(out_result->clinical_rationale, sizeof(out_result->clinical_rationale), "%s",
+                 "Medication is not scheduled under UAE Federal Decree-Law No. 30/2021.");
+        return true;
+    }
+
+    out_result->is_controlled = true;
+    out_result->rx_validity_days = 3u;
+    snprintf(out_result->schedule, sizeof(out_result->schedule), "%s",
+             c99_d->schedule_law_30_2021[0] ? c99_d->schedule_law_30_2021 : "Controlled_B");
+    snprintf(out_result->doc_id, sizeof(out_result->doc_id), "%s", "UAE_LAW_30_2021");
+
+    uint32_t max_days = taryaq_c99_law30_max_days(out_result->schedule);
+    uint32_t max_refills = taryaq_c99_law30_max_refills(out_result->schedule);
+    if (max_days == 0u) max_days = 30u;
+
+    out_result->max_duration_days = max_days;
+    out_result->max_refills = max_refills;
+
+    bool is_schedule_1 = (max_days <= 15u);
+    if (is_schedule_1) {
+        snprintf(out_result->section, sizeof(out_result->section), "%s", "SCHEDULE_1_NARCOTIC");
+        snprintf(out_result->passage_sha256, sizeof(out_result->passage_sha256), "%s", UAE_LAW_30_2021_SCH1_SHA256);
+    } else {
+        snprintf(out_result->section, sizeof(out_result->section), "%s", "SCHEDULE_2_PSYCHOTROPIC");
+        snprintf(out_result->passage_sha256, sizeof(out_result->passage_sha256), "%s", UAE_LAW_30_2021_SCH2_SHA256);
+    }
+
+    if (prescribed_days == 0u || prescribed_days > max_days) {
+        out_result->allowed = false;
+        snprintf(out_result->alert_code, sizeof(out_result->alert_code), "%s",
+                 is_schedule_1 ? "UAE_LAW_30_2021_SCHEDULE_1_DURATION_EXCEEDED"
+                               : "UAE_LAW_30_2021_SCHEDULE_2_DURATION_EXCEEDED");
+        snprintf(out_result->clinical_rationale, sizeof(out_result->clinical_rationale),
+                 "Blocked under UAE Law 30/2021 (%s): %s prescribed for %u day(s), exceeding statutory cap of %u day(s) (3-day Rx validity).",
+                 out_result->section, c99_d->canonical_name, prescribed_days, max_days);
+        return false;
+    }
+
+    if (refills_requested > max_refills) {
+        out_result->allowed = false;
+        snprintf(out_result->alert_code, sizeof(out_result->alert_code), "%s",
+                 is_schedule_1 ? "UAE_LAW_30_2021_SCHEDULE_1_REFILL_PROHIBITED"
+                               : "UAE_LAW_30_2021_SCHEDULE_2_REFILL_EXCEEDED");
+        snprintf(out_result->clinical_rationale, sizeof(out_result->clinical_rationale),
+                 "Blocked under UAE Law 30/2021 (%s): %u refill(s) requested for %s, exceeding statutory limit of %u refill(s).",
+                 out_result->section, refills_requested, c99_d->canonical_name, max_refills);
+        return false;
+    }
+
+    out_result->allowed = true;
+    snprintf(out_result->alert_code, sizeof(out_result->alert_code), "%s", "UAE_LAW_30_2021_COMPLIANT");
+    snprintf(out_result->clinical_rationale, sizeof(out_result->clinical_rationale),
+             "Compliant under UAE Law 30/2021 (%s): %s for %u day(s) within %u-day cap (%u max refills, 3-day Rx validity).",
+             out_result->section, c99_d->canonical_name, prescribed_days, max_days, max_refills);
+    return true;
+}
+
+/* ========================================================================= */
+/* Unified DHA SN 03/2019 30-Day (Initial) / 21-Day (Resubmission) Math      */
+/* ========================================================================= */
+
+void taryaq_dha_sn03_2019_compute_grace_math(
+    double net_claim_aed,
+    uint32_t submission_delay_days,
+    bool is_resubmission,
+    taryaq_dha_claim_math_t *out_math
+) {
+    if (!out_math) return;
+    memset(out_math, 0, sizeof(*out_math));
+
+    double safe_net = (isfinite(net_claim_aed) && net_claim_aed > 0.0) ? net_claim_aed : 0.0;
+    uint32_t grace = is_resubmission ? 21u : 30u;
+    uint32_t overdue = (submission_delay_days > grace) ? (submission_delay_days - grace) : 0u;
+    double daily_pct = 0.03;
+    double total_pct = (double)overdue * daily_pct;
+    double penalty = (safe_net * total_pct) / 100.0;
+    double adjusted = safe_net - penalty;
+    if (adjusted < 0.0) adjusted = 0.0;
+
+    out_math->grace_period_days = grace;
+    out_math->submission_delay_days = submission_delay_days;
+    out_math->overdue_days = overdue;
+    out_math->daily_penalty_rate_pct = daily_pct;
+    out_math->total_penalty_rate_pct = total_pct;
+    out_math->net_claim_aed = safe_net;
+    out_math->penalty_aed = penalty;
+    out_math->adjusted_net_aed = adjusted;
+    out_math->is_overdue = (overdue > 0u);
+
+    snprintf(out_math->doc_id, sizeof(out_math->doc_id), "%s", "DHA_SN_03_2019");
+    if (is_resubmission) {
+        if (overdue > 0u) {
+            snprintf(out_math->section, sizeof(out_math->section), "%s", "§3.8.4");
+            snprintf(out_math->passage_sha256, sizeof(out_math->passage_sha256), "%s", DHA_SN03_2019_SEC_3_8_4_SHA256);
+        } else {
+            snprintf(out_math->section, sizeof(out_math->section), "%s", "§3.8.1");
+            snprintf(out_math->passage_sha256, sizeof(out_math->passage_sha256), "%s", DHA_SN03_2019_SEC_3_8_1_SHA256);
+        }
+    } else {
+        if (overdue > 0u) {
+            snprintf(out_math->section, sizeof(out_math->section), "%s", "§3.7.2");
+            snprintf(out_math->passage_sha256, sizeof(out_math->passage_sha256), "%s", DHA_SN03_2019_SEC_3_7_2_SHA256);
+        } else {
+            snprintf(out_math->section, sizeof(out_math->section), "%s", "§3.7.1");
+            snprintf(out_math->passage_sha256, sizeof(out_math->passage_sha256), "%s", DHA_SN03_2019_SEC_3_7_1_SHA256);
+        }
+    }
 }
 
 #ifdef TARYAQ_STANDALONE_TEST

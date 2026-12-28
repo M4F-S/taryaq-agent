@@ -879,15 +879,14 @@ static taryaq_claim_scrub_result_t taryaq_claim_scrub(
         snprintf(res.scrubbed_query, sizeof(res.scrubbed_query), "DHA eClaimLink SN 03/2019 standard claim");
     }
 
-    /* Statutory 30-Day Window: penalty applies ONLY past statutory 30-day window: max(0, days - 30) */
-    uint32_t overdue_days = (delay_days > 30) ? (delay_days - 30) : 0;
+    /* Unified DHA SN 03/2019 30-Day Grace Math */
+    taryaq_dha_claim_math_t dha_math;
+    taryaq_dha_sn03_2019_compute_grace_math(net_claim_aed, delay_days, false, &dha_math);
+    uint32_t overdue_days = dha_math.overdue_days;
 
-    res.penalty_rate_pct = (double)overdue_days * 0.03;
-    res.penalty_aed = net_claim_aed * ((double)overdue_days * 0.0003);
-    if (res.penalty_aed > net_claim_aed) {
-        res.penalty_aed = net_claim_aed;
-    }
-    res.adjusted_net_aed = net_claim_aed - res.penalty_aed;
+    res.penalty_rate_pct = dha_math.total_penalty_rate_pct;
+    res.penalty_aed = dha_math.penalty_aed;
+    res.adjusted_net_aed = dha_math.adjusted_net_aed;
 
     taryaq_rx_context_t rx;
     memset(&rx, 0, sizeof(rx));

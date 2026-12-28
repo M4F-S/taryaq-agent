@@ -128,6 +128,20 @@ static const struct {
         "All narcotics, psychotropics, and controlled medications (including Morphine, Tramadol, Fentanyl, Oxycodone, Ketamine, Buprenorphine, Methadone, Diazepam, Lorazepam, and Alprazolam) are governed by strict dispensing protocols. Outpatient dispensing requires verified patient Emirates ID or passport, electronic registration in the sovereign prescription monitoring system, adherence to authorized maximum posology ceilings, and physical or biometric co-signature of the licensed dispensing clinical pharmacist. Prescriptions for Schedule IV substances expire within three (3) calendar days of issuance.",
         UAE_LAW_30_2021_SHA256
     },
+    {
+        "UAE_LAW_30_2021",
+        "SCHEDULE_1_NARCOTIC",
+        "UAE Law 30/2021 Schedule 1 Narcotic Duration and Refill Caps",
+        "Under UAE Federal Decree-Law No. 30 of 2021 on Combating Narcotics and Psychotropic Substances and DHA/MOHAP controlled prescribing standards, Schedule 1 narcotic medications (including Morphine, Fentanyl, Oxycodone, and Pethidine) are restricted to a maximum outpatient supply of fifteen (15) calendar days per prescription (up to 30 days solely under specialist oncology/palliative care), with zero (0) refills permitted and a strict three (3) calendar day dispensing validity from date of issue.",
+        UAE_LAW_30_2021_SCH1_SHA256
+    },
+    {
+        "UAE_LAW_30_2021",
+        "SCHEDULE_2_PSYCHOTROPIC",
+        "UAE Law 30/2021 Schedule 2 Psychotropic and Controlled Duration Caps",
+        "Under UAE Federal Decree-Law No. 30 of 2021 and UAE Unified Controlled Prescribing Standards, Schedule 2 psychotropic and controlled medications (including Buprenorphine, Midazolam, Tramadol, Codeine, Alprazolam, Diazepam, Lorazepam, Clonazepam, Zolpidem, Pregabalin, and Gabapentin) are restricted to a maximum initial supply of thirty (30) calendar days per prescription, with a strict three (3) calendar day dispensing validity from date of issue.",
+        UAE_LAW_30_2021_SCH2_SHA256
+    },
     { NULL, NULL, NULL, NULL, NULL }
 };
 

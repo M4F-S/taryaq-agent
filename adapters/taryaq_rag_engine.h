@@ -31,6 +31,8 @@ extern "C" {
 #define DRUG_AMOXICILLIN_SHA256         "a9317dcc21bf69ddbbc2bbf7c3499cf8e59a4380d0f9d79a12a6ae9f8695bca7"
 #define DRUG_TRAMADOL_SHA256            "a15f29a4ff2e493d715e7cade52d623b9679f1ade40c4d7359efc2a72bd2e4f6"
 #define UAE_LAW_30_2021_SHA256          "e0d15014d33abf8dfd4e142648f7f470a515444d7c237fee4c198b434c0978a0"
+#define UAE_LAW_30_2021_SCH1_SHA256     "db3784e039babf3aba1c47a3953098a282a7c6da0b2365df0b2b763ac72eb3f2"
+#define UAE_LAW_30_2021_SCH2_SHA256     "3c3a4413bc0776cc4a2505abf61bbcc650d895150e033161eb3a30c3f20fbc12"
 
 typedef struct {
     char   chunk_id[64];
